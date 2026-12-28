@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>モンスト反射シミュレータ（判定補正付き）</title>
+    <title>モンスト反射シミュレータ（初期補正固定版）</title>
     <style>
         body { margin: 0; background: #000; overflow: hidden; display: flex; flex-direction: column; height: 100vh; font-family: sans-serif; }
         #canvas-container { flex: 1; position: relative; background: #111; display: flex; justify-content: center; align-items: center; overflow: hidden; }
@@ -35,11 +35,12 @@
         <label>上部壁 <input type="range" id="tM" min="0"></label>
         <label>下部壁 <input type="range" id="bM" min="0"></label>
         <label>ブロック幅 <span id="blockSizeVal">38</span><input type="range" id="blockSizeSlider" min="16" max="90" value="38"></label>
-        <label>判定補正 <span id="blockHitPadVal">0</span>px<input type="range" id="blockHitPadSlider" min="-25" max="35" value="0"></label>
+        <label>判定補正 <span id="blockHitPadVal">20</span>px<input type="range" id="blockHitPadSlider" min="-25" max="40" value="20"></label>
         <label>判定枠を表示 <input type="checkbox" id="showHitboxCheck" checked></label>
         <label>弾半径 <span id="charRadiusVal">20</span><input type="range" id="charRadiusSlider" min="8" max="40" value="20"></label>
         <div class="settings-actions">
-            <button onclick="exportLayout()">📋 配置コピー</button>
+            <button onclick="resetDefaults()">↺ 初期値に戻す</button>
+            <button onclick="exportLayout()">📋 コピー</button>
             <button onclick="importLayout()">📥 読込</button>
             <button onclick="clearBlocks()">🗑 全消去</button>
         </div>
@@ -70,6 +71,13 @@
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
 
+// 【固定プリセット】必要に応じてここを書き換える
+const DEFAULT_BLOCK_SIZE = 38;
+const DEFAULT_CHAR_RADIUS = 20;
+const DEFAULT_HIT_PAD = DEFAULT_CHAR_RADIUS; // 最初から弾の半径分を判定に反映
+const DEFAULT_SHOW_HITBOX = true;
+const WALL_RATIOS = { side: 0.027, top: 0.185, bottom: 0.325 };
+
 let img = null;
 let start = { x: 0, y: 0 };
 let target = { x: 0, y: 0 };
@@ -86,13 +94,29 @@ let lastTapTime = 0;
 let selectedIndex = -1;
 
 let m = { side: 15, top: 120, bottom: 230 };
-let blockSize = 38;
-let blockHitPad = 0;
-let showHitbox = true;
-let charRadius = 20;
+let blockSize = DEFAULT_BLOCK_SIZE;
+let blockHitPad = DEFAULT_HIT_PAD;
+let showHitbox = DEFAULT_SHOW_HITBOX;
+let charRadius = DEFAULT_CHAR_RADIUS;
 const SNAP_DIST = 10;
 const HORN_LENGTH = 25;
 const HORN_TOUCH_BUFFER = 25;
+
+function syncUIValues() {
+    document.getElementById('blockSizeSlider').value = blockSize;
+    document.getElementById('blockSizeVal').innerText = blockSize;
+    document.getElementById('blockHitPadSlider').value = blockHitPad;
+    document.getElementById('blockHitPadVal').innerText = blockHitPad;
+    document.getElementById('showHitboxCheck').checked = showHitbox;
+    document.getElementById('charRadiusSlider').value = charRadius;
+    document.getElementById('charRadiusVal').innerText = charRadius;
+}
+
+function applyWallRatios(width, height) {
+    m.side = width * WALL_RATIOS.side;
+    m.top = height * WALL_RATIOS.top;
+    m.bottom = height * WALL_RATIOS.bottom;
+}
 
 function updateSliders(width, height) {
     const sM = document.getElementById('sM');
@@ -102,10 +126,24 @@ function updateSliders(width, height) {
     sM.value = m.side; tM.value = m.top; bM.value = m.bottom;
 }
 
+function resetDefaults() {
+    blockSize = DEFAULT_BLOCK_SIZE;
+    charRadius = DEFAULT_CHAR_RADIUS;
+    blockHitPad = DEFAULT_HIT_PAD;
+    showHitbox = DEFAULT_SHOW_HITBOX;
+    applyWallRatios(canvas.width, canvas.height);
+    blocks.forEach(b => { b.w = blockSize; b.h = blockSize; });
+    syncUIValues();
+    updateSliders(canvas.width, canvas.height);
+    draw();
+}
+
 function init() {
     const container = document.getElementById("canvas-container");
     canvas.width = container.clientWidth;
     canvas.height = container.clientHeight;
+    applyWallRatios(canvas.width, canvas.height);
+    syncUIValues();
     updateSliders(canvas.width, canvas.height);
     start = { x: canvas.width / 2, y: canvas.height * 0.7 };
     target = { x: start.x, y: start.y - 100 };
@@ -143,13 +181,14 @@ function importLayout() {
     try {
         const data = JSON.parse(raw);
         if (data.m) m = data.m;
-        if (data.blockSize) { blockSize = data.blockSize; document.getElementById('blockSizeSlider').value = blockSize; document.getElementById('blockSizeVal').innerText = blockSize; }
-        if (typeof data.blockHitPad === "number") { blockHitPad = data.blockHitPad; document.getElementById('blockHitPadSlider').value = blockHitPad; document.getElementById('blockHitPadVal').innerText = blockHitPad; }
-        if (typeof data.showHitbox === "boolean") { showHitbox = data.showHitbox; document.getElementById('showHitboxCheck').checked = showHitbox; }
-        if (data.charRadius) { charRadius = data.charRadius; document.getElementById('charRadiusSlider').value = charRadius; document.getElementById('charRadiusVal').innerText = charRadius; }
+        if (typeof data.blockSize === "number") blockSize = data.blockSize;
+        if (typeof data.blockHitPad === "number") blockHitPad = data.blockHitPad;
+        if (typeof data.showHitbox === "boolean") showHitbox = data.showHitbox;
+        if (typeof data.charRadius === "number") charRadius = data.charRadius;
         if (Array.isArray(data.blocks)) blocks = data.blocks;
         if (data.start) start = data.start;
         if (data.target) target = data.target;
+        syncUIValues();
         updateSliders(canvas.width, canvas.height);
         selectedIndex = -1;
         toggleDPad();
@@ -198,10 +237,7 @@ document.getElementById("imgInput").addEventListener('change', function(e) {
             const scale = container.clientHeight / img.height;
             canvas.height = container.clientHeight;
             canvas.width = img.width * scale;
-            const sideMarginRatio = 0.027, topMarginRatio = 0.185, bottomMarginRatio = 0.325;
-            m.side = canvas.width * sideMarginRatio;
-            m.top = canvas.height * topMarginRatio;
-            m.bottom = canvas.height * bottomMarginRatio;
+            applyWallRatios(canvas.width, canvas.height);
             start = { x: canvas.width * 0.5, y: canvas.height * 0.7 };
             target = { x: start.x, y: start.y - 100 };
             updateSliders(canvas.width, canvas.height);
