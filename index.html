@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>モンスト反射シミュレータ（貫通運用・修正版）</title>
+    <title>モンスト反射シミュレータ（貫通運用・シンプル版）</title>
     <style>
         body { margin: 0; background: #000; overflow: hidden; display: flex; flex-direction: column; height: 100vh; font-family: sans-serif; }
         #canvas-container { flex: 1; position: relative; background: #111; display: flex; justify-content: center; align-items: center; overflow: hidden; }
@@ -72,11 +72,11 @@ let img = null;
 let start = { x: 0, y: 0 };
 let target = { x: 0, y: 0 };
 let maxRef = 1;
-let blocks = []; // { x, y, w, h }
+let blocks = [];
 
 let isAddingBlock = false;
 let reversePull = false;
-let isAimDragging = false;
+let isDragging = false;
 let isDraggingStart = false;
 let draggingBlockIndex = -1;
 let dragOffset = { x: 0, y: 0 };
@@ -89,7 +89,6 @@ let charRadius = 20;
 const SNAP_DIST = 10;
 const HORN_LENGTH = 25;
 const HORN_TOUCH_BUFFER = 25;
-const AIM_HANDLE_RADIUS = 110; // このリング付近をドラッグした時だけガイドを回す
 
 function updateSliders(width, height) {
     const sM = document.getElementById('sM');
@@ -258,16 +257,6 @@ function drawHex(x, y, size) {
 }
 
 function drawCharacter(x, y) {
-    // ガイド操作用リング（ドラッグ対象を視覚化）
-    ctx.save();
-    ctx.setLineDash([5, 5]);
-    ctx.beginPath();
-    ctx.arc(x, y, AIM_HANDLE_RADIUS, 0, Math.PI * 2);
-    ctx.strokeStyle = isAimDragging ? "rgba(0, 255, 255, 0.8)" : "rgba(255, 255, 255, 0.25)";
-    ctx.lineWidth = isAimDragging ? 2 : 1;
-    ctx.stroke();
-    ctx.restore();
-
     ctx.setLineDash([]);
     ctx.beginPath();
     ctx.arc(x, y, charRadius, 0, Math.PI * 2);
@@ -307,7 +296,6 @@ function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (img) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-    // 元の比率基準の壁座標
     const L = m.side;
     const R = canvas.width - m.side;
     const T = m.top;
@@ -388,7 +376,6 @@ canvas.addEventListener("pointerdown", e => {
     const isDoubleTap = (now - lastTapTime) < 300;
     lastTapTime = now;
 
-    // ブロック選択・ドラッグ・削除
     for (let i = blocks.length - 1; i >= 0; i--) {
         const b = blocks[i];
         if (p.x >= b.x - 10 && p.x <= b.x + b.w + 10 && p.y >= b.y - 10 && p.y <= b.y + b.h + 10) {
@@ -397,6 +384,7 @@ canvas.addEventListener("pointerdown", e => {
             toggleDPad();
             draggingBlockIndex = i;
             dragOffset = { x: p.x - b.x, y: p.y - b.y };
+            isDragging = true;
             draw();
             return;
         }
@@ -414,33 +402,23 @@ canvas.addEventListener("pointerdown", e => {
     selectedIndex = -1;
     toggleDPad();
 
-    // キャラ移動判定（ツノ or 中心）
     const angles = [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4];
     const hornOuterRadius = charRadius + 1 + HORN_LENGTH;
     const isHornTouched = angles.some(a => Math.hypot(p.x - (start.x + Math.cos(a) * hornOuterRadius), p.y - (start.y + Math.sin(a) * hornOuterRadius)) < HORN_TOUCH_BUFFER);
-    const isCenterTouched = Math.hypot(p.x - start.x, p.y - start.y) <= charRadius * 0.85;
 
-    if (isHornTouched || isCenterTouched) {
+    if (isHornTouched) {
         isDraggingStart = true;
+        isDragging = true;
         dragOffset = { x: p.x - start.x, y: p.y - start.y };
-        draw();
-        return;
-    }
-
-    // ガイドのドラッグ判定（リング付近を掴んだ時だけガイドを回す）
-    const distFromStart = Math.hypot(p.x - start.x, p.y - start.y);
-    if (distFromStart <= AIM_HANDLE_RADIUS) {
-        isAimDragging = true;
-        target = p;
-        draw();
     } else {
-        // 画面の空きタップではガイドを動かさない
+        target = p;
+        isDragging = true;
         draw();
     }
 });
 
 canvas.addEventListener("pointermove", e => {
-    if (!isAimDragging && !isDraggingStart && draggingBlockIndex === -1) return;
+    if (!isDragging && !isDraggingStart && draggingBlockIndex === -1) return;
     e.preventDefault();
     const p = getP(e);
     if (draggingBlockIndex !== -1) {
@@ -448,20 +426,16 @@ canvas.addEventListener("pointermove", e => {
         blocks[draggingBlockIndex].x = pos.x;
         blocks[draggingBlockIndex].y = pos.y;
     } else if (isDraggingStart) {
-        const dx = p.x - dragOffset.x - start.x;
-        const dy = p.y - dragOffset.y - start.y;
-        start.x += dx;
-        start.y += dy;
-        target.x += dx;
-        target.y += dy;
-    } else if (isAimDragging) {
+        start.x = p.x - dragOffset.x;
+        start.y = p.y - dragOffset.y;
+    } else {
         target = p;
     }
     draw();
 });
 
 const endPointer = () => {
-    isAimDragging = false;
+    isDragging = false;
     isDraggingStart = false;
     draggingBlockIndex = -1;
     draw();
