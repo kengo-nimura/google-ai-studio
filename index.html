@@ -3,23 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>モンスト反射シミュレータ（ハンドル操作固定版）</title>
+    <title>モンスト反射シミュレータ（安定版）</title>
     <style>
         body { margin: 0; background: #000; overflow: hidden; display: flex; flex-direction: column; height: 100vh; font-family: sans-serif; }
         #canvas-container { flex: 1; position: relative; background: #111; display: flex; justify-content: center; align-items: center; overflow: hidden; }
-        canvas { display: block; touch-action: none; background: #000; }
+        canvas { display: block; touch-action: none; background: #000; -webkit-user-select: none; user-select: none; }
         #toolbar { height: 80px; background: #d3d3d3; display: flex; justify-content: space-around; align-items: center; border-top: 2px solid #999; padding-bottom: env(safe-area-inset-bottom); z-index: 2000; }
-        .tool-btn { display: flex; flex-direction: column; align-items: center; cursor: pointer; color: #333; font-size: 10px; flex: 1; user-select: none; }
+        .tool-btn { display: flex; flex-direction: column; align-items: center; cursor: pointer; color: #333; font-size: 10px; flex: 1; user-select: none; -webkit-tap-highlight-color: transparent; }
         .tool-icon { width: 34px; height: 34px; border: 1px solid #777; border-radius: 4px; display: flex; justify-content: center; align-items: center; background: #fff; font-size: 18px; margin-bottom: 2px; }
         .active .tool-icon { background: #007AFF; color: #fff; }
 
         #aim-hud { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.75); color: #fff; padding: 6px 10px; border-radius: 8px; font-size: 12px; z-index: 1000; display: flex; align-items: center; gap: 6px; }
-        #aim-hud button { background: #333; color: #fff; border: 1px solid #777; border-radius: 4px; padding: 2px 7px; font-size: 12px; cursor: pointer; }
+        #aim-hud button { background: #333; color: #fff; border: 1px solid #777; border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
         #aim-hud button:active { background: #007AFF; }
 
         #d-pad { position: absolute; bottom: 20px; right: 20px; display: grid; grid-template-columns: repeat(3, 45px); grid-template-rows: repeat(2, 45px); gap: 5px; z-index: 3000; display: none; }
         #d-pad.show { display: grid; }
-        .pad-btn { width: 45px; height: 45px; background: rgba(255,255,255,0.8); border: 2px solid #555; border-radius: 8px; display: flex; justify-content: center; align-items: center; font-size: 24px; font-weight: bold; color: #000; user-select: none; -webkit-tap-highlight-color: transparent; }
+        .pad-btn { width: 45px; height: 45px; background: rgba(255,255,255,0.85); border: 2px solid #555; border-radius: 8px; display: flex; justify-content: center; align-items: center; font-size: 24px; font-weight: bold; color: #000; user-select: none; -webkit-tap-highlight-color: transparent; }
         .pad-btn:active { background: #007AFF; color: #fff; }
 
         #settings { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.88); padding: 14px; border-radius: 10px; color: white; font-size: 12px; z-index: 1000; display: none; min-width: 220px; }
@@ -33,8 +33,8 @@
 <div id="canvas-container">
     <div id="aim-hud">
         <span id="angleLabel">角度: 90.0°</span>
-        <button onclick="rotateAim(-1)">-1°</button>
-        <button onclick="rotateAim(1)">+1°</button>
+        <button type="button" onclick="rotateAim(-1)">-1°</button>
+        <button type="button" onclick="rotateAim(1)">+1°</button>
     </div>
 
     <div id="settings">
@@ -46,7 +46,7 @@
         <label>縦横比(H/W) <span id="aspectVal">1.00</span></label>
         <input type="range" id="blockAspect" min="0.5" max="2.0" step="0.05" value="1.00" style="width:100%"><br>
         <label><input type="checkbox" id="useRadiusHit"> 半径を考慮した反射線</label>
-        <button onclick="blocks=[]; selectedIndex=-1; toggleDPad(); draw();" style="margin-top:8px;">🗑 ブロック全消去</button>
+        <button type="button" onclick="blocks=[]; selectedIndex=-1; toggleDPad(); draw();" style="margin-top:8px;">🗑 ブロック全消去</button>
     </div>
 
     <div id="d-pad">
@@ -78,7 +78,7 @@ const MARGIN_RATIO = { side: 0.027, top: 0.185, bottom: 0.325 };
 
 let img = null, start = {x:0, y:0}, target = {x:0, y:0}, maxRef = 1, blocks = [];
 let isAddingBlock = false, isDraggingAim = false, isDraggingStart = false, isPullMode = false;
-let draggingBlockIndex = -1, dragOffset = {x:0, y:0}, lastTapTime = 0, activePointerId = null;
+let draggingBlockIndex = -1, dragOffset = {x:0, y:0}, lastTapTime = 0, pointerId = null;
 let selectedIndex = -1;
 let m = { side: 15, top: 120, bottom: 230 };
 let blockRatio = 0.105, blockAspect = 1.00, useRadiusHit = false;
@@ -86,9 +86,9 @@ let blockRatio = 0.105, blockAspect = 1.00, useRadiusHit = false;
 const SNAP_DIST = 10;
 const CHAR_RADIUS = 20;
 const HORN_LENGTH = 25;
-const HORN_TOUCH_BUFFER = 25;
-const AIM_HANDLE_DIST = 120;
-const AIM_HANDLE_TOUCH_RADIUS = 28;
+const HORN_TOUCH_BUFFER = 30;
+const AIM_HANDLE_DIST = 110;
+const AIM_HANDLE_TOUCH_RADIUS = 36;
 
 function getAimHandlePos() {
     const dx = target.x - start.x;
@@ -119,8 +119,8 @@ function rotateAim(deltaDeg) {
 }
 
 function applyStageSize(width, height) {
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = Math.max(1, width);
+    canvas.height = Math.max(1, height);
     m.side = canvas.width * MARGIN_RATIO.side;
     m.top = canvas.height * MARGIN_RATIO.top;
     m.bottom = canvas.height * MARGIN_RATIO.bottom;
@@ -192,4 +192,64 @@ document.getElementById("imgInput").addEventListener('change', function(e) {
         const newImg = new Image();
         newImg.onload = function() {
             img = newImg;
-            const
+            const container = document.getElementById("canvas-container");
+            const scale = container.clientHeight / img.height;
+            applyStageSize(img.width * scale, container.clientHeight);
+            start = { x: canvas.width * 0.5, y: canvas.height * 0.7 };
+            target = { x: start.x, y: start.y - 120 };
+            draw();
+        };
+        newImg.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+});
+
+document.getElementById("modeBtn").onclick = function() {
+    isPullMode = !isPullMode;
+    this.classList.toggle("active", isPullMode);
+    document.getElementById("modeLabel").innerText = isPullMode ? "引張" : "直接";
+};
+
+document.getElementById("blockRatio").oninput = e => {
+    blockRatio = parseFloat(e.target.value);
+    document.getElementById("bwVal").innerText = blockRatio.toFixed(3);
+    draw();
+};
+
+document.getElementById("blockAspect").oninput = e => {
+    blockAspect = parseFloat(e.target.value);
+    document.getElementById("aspectVal").innerText = blockAspect.toFixed(2);
+    draw();
+};
+
+document.getElementById("useRadiusHit").onchange = e => {
+    useRadiusHit = e.target.checked;
+    draw();
+};
+
+document.getElementById("refUp").onclick = () => {
+    maxRef = maxRef >= 30 ? 1 : maxRef + 1;
+    document.getElementById("refNum").innerText = maxRef;
+    draw();
+};
+document.getElementById("refDown").onclick = () => {
+    maxRef = maxRef <= 1 ? 30 : maxRef - 1;
+    document.getElementById("refNum").innerText = maxRef;
+    draw();
+};
+
+document.getElementById("blockBtn").onclick = function() {
+    isAddingBlock = !isAddingBlock;
+    this.classList.toggle("active", isAddingBlock);
+};
+
+['sM', 'tM', 'bM'].forEach(id => document.getElementById(id).oninput = e => {
+    m[id === 'sM' ? 'side' : id === 'tM' ? 'top' : 'bottom'] = parseInt(e.target.value);
+    draw();
+});
+
+function getWallDist(cx, cy, vx, vy, L, R, T, B) {
+    let t = Infinity;
+    if (vx > 0) t = Math.min(t, (R - cx) / vx);
+    if (vx < 0) t = Math.min(t, (L - cx) / vx);
+    if (vy > 0)
