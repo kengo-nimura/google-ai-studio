@@ -35,7 +35,7 @@
         <label>上部壁 <input type="range" id="tM" min="0"></label>
         <label>下部壁 <input type="range" id="bM" min="0"></label>
         <label>ブロック幅 <span id="blockSizeVal">38</span><input type="range" id="blockSizeSlider" min="16" max="90" value="38"></label>
-        <label>判定補正 <span id="blockHitPadVal">20</span>px<input type="range" id="blockHitPadSlider" min="-25" max="40" value="20"></label>
+        <label>判定補正 <span id="blockHitPadVal">12</span>px<input type="range" id="blockHitPadSlider" min="-25" max="40" value="12"></label>
         <label>判定枠を表示 <input type="checkbox" id="showHitboxCheck" checked></label>
         <label>弾半径 <span id="charRadiusVal">20</span><input type="range" id="charRadiusSlider" min="8" max="40" value="20"></label>
         <div class="settings-actions">
@@ -74,7 +74,7 @@ const ctx = canvas.getContext("2d");
 // 【固定プリセット】必要に応じてここを書き換える
 const DEFAULT_BLOCK_SIZE = 38;
 const DEFAULT_CHAR_RADIUS = 20;
-const DEFAULT_HIT_PAD = DEFAULT_CHAR_RADIUS; // 最初から弾の半径分を判定に反映
+const DEFAULT_HIT_PAD = 12; // 20px → 12px に縮小
 const DEFAULT_SHOW_HITBOX = true;
 const WALL_RATIOS = { side: 0.027, top: 0.185, bottom: 0.325 };
 
