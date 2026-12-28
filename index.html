@@ -3,15 +3,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>モンスト反射シミュレータ（初期比率プリセット版）</title>
+    <title>モンスト反射シミュレータ（線操作改善版）</title>
     <style>
         body { margin: 0; background: #000; overflow: hidden; display: flex; flex-direction: column; height: 100vh; font-family: sans-serif; }
         #canvas-container { flex: 1; position: relative; background: #111; display: flex; justify-content: center; align-items: center; overflow: hidden; }
         canvas { display: block; touch-action: none; background: #000; }
         #toolbar { height: 80px; background: #d3d3d3; display: flex; justify-content: space-around; align-items: center; border-top: 2px solid #999; padding-bottom: env(safe-area-inset-bottom); z-index: 2000; }
-        .tool-btn { display: flex; flex-direction: column; align-items: center; cursor: pointer; color: #333; font-size: 10px; flex: 1; }
-        .tool-icon { width: 34px; height: 34px; border: 1px solid #777; border-radius: 4px; display: flex; justify-content: center; align-items: center; background: #fff; font-size: 20px; margin-bottom: 2px; }
+        .tool-btn { display: flex; flex-direction: column; align-items: center; cursor: pointer; color: #333; font-size: 10px; flex: 1; user-select: none; }
+        .tool-icon { width: 34px; height: 34px; border: 1px solid #777; border-radius: 4px; display: flex; justify-content: center; align-items: center; background: #fff; font-size: 18px; margin-bottom: 2px; }
         .active .tool-icon { background: #007AFF; color: #fff; }
+
+        #aim-hud { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.75); color: #fff; padding: 6px 10px; border-radius: 8px; font-size: 12px; z-index: 1000; display: flex; align-items: center; gap: 6px; }
+        #aim-hud button { background: #333; color: #fff; border: 1px solid #777; border-radius: 4px; padding: 2px 7px; font-size: 12px; cursor: pointer; }
+        #aim-hud button:active { background: #007AFF; }
 
         #d-pad { position: absolute; bottom: 20px; right: 20px; display: grid; grid-template-columns: repeat(3, 45px); grid-template-rows: repeat(2, 45px); gap: 5px; z-index: 3000; display: none; }
         #d-pad.show { display: grid; }
@@ -27,6 +31,12 @@
 <body>
 
 <div id="canvas-container">
+    <div id="aim-hud">
+        <span id="angleLabel">角度: 90.0°</span>
+        <button onclick="rotateAim(-1)">-1°</button>
+        <button onclick="rotateAim(1)">+1°</button>
+    </div>
+
     <div id="settings">
         <label>左右壁 <input type="range" id="sM" min="0"></label>
         <label>上部壁 <input type="range" id="tM" min="0"></label>
@@ -49,8 +59,8 @@
 
 <div id="toolbar">
     <label class="tool-btn"><input type="file" id="imgInput" accept="image/*" style="display:none"><div class="tool-icon">🖼</div>スクショ</label>
+    <div class="tool-btn" id="modeBtn"><div class="tool-icon">🏹</div><span id="modeLabel">直接</span></div>
     <div class="tool-btn" id="blockBtn"><div class="tool-icon">＋</div>配置</div>
-    <div class="tool-btn" id="undoBtn"><div class="tool-icon">↩️</div>1つ消す</div>
     <div class="ref-control">
         <div class="tool-btn" id="refDown"><div class="tool-icon">－</div>減らす</div>
         <div class="tool-btn" style="cursor:default;"><div class="tool-icon" id="refNum" style="background:transparent; border:none; font-weight:bold;">1</div>反射数</div>
@@ -63,22 +73,49 @@
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
 
-// 【仮プリセット】公式確定値ではないため、必要に応じて調整してください
-const STAGE_ASPECT = 9 / 16; // 横 / 縦 の想定比率
+const STAGE_ASPECT = 9 / 16;
 const MARGIN_RATIO = { side: 0.027, top: 0.185, bottom: 0.325 };
 
-let img = null, start = {x:0, y:0}, target = {x:0, y:0}, maxRef = 1, blocks = [], isAddingBlock = false, isDragging = false, isDraggingStart = false;
-let draggingBlockIndex = -1, dragOffset = {x:0, y:0}, lastTapTime = 0;
+let img = null, start = {x:0, y:0}, target = {x:0, y:0}, maxRef = 1, blocks = [];
+let isAddingBlock = false, isDragging = false, isDraggingStart = false, isPullMode = false;
+let draggingBlockIndex = -1, dragOffset = {x:0, y:0}, lastTapTime = 0, activePointerId = null;
 let selectedIndex = -1;
 let m = { side: 15, top: 120, bottom: 230 };
-let blockRatio = 0.105;
-let blockAspect = 1.00;
-let useRadiusHit = false;
+let blockRatio = 0.105, blockAspect = 1.00, useRadiusHit = false;
 
 const SNAP_DIST = 10;
 const CHAR_RADIUS = 20;
 const HORN_LENGTH = 25;
 const HORN_TOUCH_BUFFER = 25;
+const AIM_HANDLE_DIST = 120;
+
+function getAimHandlePos() {
+    const dx = target.x - start.x;
+    const dy = target.y - start.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return {
+        x: start.x + (dx / len) * AIM_HANDLE_DIST,
+        y: start.y + (dy / len) * AIM_HANDLE_DIST
+    };
+}
+
+function updateAngleLabel() {
+    const deg = (Math.atan2(start.y - target.y, target.x - start.x) * 180 / Math.PI);
+    const norm = (deg + 360) % 360;
+    document.getElementById("angleLabel").innerText = `角度: ${norm.toFixed(1)}°`;
+}
+
+function rotateAim(deltaDeg) {
+    const dx = target.x - start.x;
+    const dy = target.y - start.y;
+    const dist = Math.max(40, Math.hypot(dx, dy));
+    const rad = Math.atan2(dy, dx) + (deltaDeg * Math.PI / 180);
+    target = {
+        x: start.x + Math.cos(rad) * dist,
+        y: start.y + Math.sin(rad) * dist
+    };
+    draw();
+}
 
 function applyStageSize(width, height) {
     canvas.width = width;
@@ -111,9 +148,8 @@ function init() {
     applyStageSize(w, h);
 
     start = { x: canvas.width * 0.5, y: canvas.height * 0.65 };
-    target = { x: start.x, y: start.y - 100 };
+    target = { x: start.x, y: start.y - 120 };
 
-    // 初期サンプルとして中央付近に仮ブロックを1つ配置
     const { w: bw, h: bh } = getDefaultBlockSize();
     blocks = [{ x: canvas.width * 0.5 - bw / 2, y: canvas.height * 0.42 - bh / 2, w: bw, h: bh }];
     draw();
@@ -159,7 +195,7 @@ document.getElementById("imgInput").addEventListener('change', function(e) {
             const scale = container.clientHeight / img.height;
             applyStageSize(img.width * scale, container.clientHeight);
             start = { x: canvas.width * 0.5, y: canvas.height * 0.7 };
-            target = { x: start.x, y: start.y - 100 };
+            target = { x: start.x, y: start.y - 120 };
             draw();
         };
         newImg.src = event.target.result;
@@ -167,19 +203,21 @@ document.getElementById("imgInput").addEventListener('change', function(e) {
     reader.readAsDataURL(file);
 });
 
+document.getElementById("modeBtn").onclick = function() {
+    isPullMode = !isPullMode;
+    this.classList.toggle("active", isPullMode);
+    document.getElementById("modeLabel").innerText = isPullMode ? "引張" : "直接";
+};
+
 document.getElementById("blockRatio").oninput = e => {
     blockRatio = parseFloat(e.target.value);
     document.getElementById("bwVal").innerText = blockRatio.toFixed(3);
-    const { w, h } = getDefaultBlockSize();
-    blocks.forEach(b => { b.w = w; b.h = h; });
     draw();
 };
 
 document.getElementById("blockAspect").oninput = e => {
     blockAspect = parseFloat(e.target.value);
     document.getElementById("aspectVal").innerText = blockAspect.toFixed(2);
-    const { w, h } = getDefaultBlockSize();
-    blocks.forEach(b => { b.w = w; b.h = h; });
     draw();
 };
 
@@ -202,15 +240,6 @@ document.getElementById("refDown").onclick = () => {
 document.getElementById("blockBtn").onclick = function() {
     isAddingBlock = !isAddingBlock;
     this.classList.toggle("active", isAddingBlock);
-};
-
-document.getElementById("undoBtn").onclick = function() {
-    if (blocks.length > 0) {
-        blocks.pop();
-        selectedIndex = -1;
-        toggleDPad();
-        draw();
-    }
 };
 
 ['sM', 'tM', 'bM'].forEach(id => document.getElementById(id).oninput = e => {
@@ -264,7 +293,6 @@ function draw() {
     const pad = useRadiusHit ? CHAR_RADIUS : 0;
     const L = m.side + pad, R = canvas.width - m.side - pad, T = m.top + pad, B = canvas.height - m.bottom - pad;
 
-    // 想定ステージ枠のガイド表示
     ctx.strokeStyle = "rgba(255,255,255,0.25)";
     ctx.lineWidth = 1;
     ctx.strokeRect(m.side, m.top, canvas.width - m.side * 2, canvas.height - m.top - m.bottom);
@@ -324,19 +352,32 @@ function draw() {
             ctx.stroke();
             for (let i = 1; i < pathPoints.length; i++) drawHex(pathPoints[i].x, pathPoints[i].y, 10);
         }
+
+        // 狙い用ハンドル
+        const handle = getAimHandlePos();
+        ctx.beginPath();
+        ctx.arc(handle.x, handle.y, 11, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 59, 48, 0.85)";
+        ctx.fill();
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 2;
+        ctx.stroke();
     }
     drawCharacter(start.x, start.y);
+    updateAngleLabel();
 }
 
 const getP = e => {
     const r = canvas.getBoundingClientRect();
-    const t = e.touches ? e.touches[0] : e;
-    return { x: t.clientX - r.left, y: t.clientY - r.top };
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
 };
 
 const down = e => {
+    activePointerId = e.pointerId;
+    canvas.setPointerCapture?.(e.pointerId);
     const p = getP(e), now = Date.now(), isDoubleTap = (now - lastTapTime) < 300;
     lastTapTime = now;
+
     for (let i = blocks.length - 1; i >= 0; i--) {
         const b = blocks[i];
         if (p.x >= b.x - 10 && p.x <= b.x + b.w + 10 && p.y >= b.y - 10 && p.y <= b.y + b.h + 10) {
@@ -346,31 +387,42 @@ const down = e => {
             isDragging = true; draw(); return;
         }
     }
+
     if (isAddingBlock) {
         const { w, h } = getDefaultBlockSize();
         let pos = applySnap(p.x - w/2, p.y - h/2, w, h, -1);
         blocks.push({ x: pos.x, y: pos.y, w, h });
         selectedIndex = blocks.length - 1; toggleDPad(); draw();
+        return;
+    }
+
+    selectedIndex = -1; toggleDPad();
+    const angles = [Math.PI/4, 3*Math.PI/4, 5*Math.PI/4, 7*Math.PI/4];
+    const hornOuterRadius = CHAR_RADIUS + 1 + HORN_LENGTH;
+    let isHornTouched = false;
+    for (let a of angles) {
+        const hornX = start.x + Math.cos(a) * hornOuterRadius;
+        const hornY = start.y + Math.sin(a) * hornOuterRadius;
+        if (Math.hypot(p.x - hornX, p.y - hornY) < HORN_TOUCH_BUFFER) { isHornTouched = true; break; }
+    }
+
+    if (isHornTouched) {
+        isDraggingStart = true; isDragging = true;
+        dragOffset.x = p.x - start.x; dragOffset.y = p.y - start.y;
     } else {
-        selectedIndex = -1; toggleDPad();
-        const angles = [Math.PI/4, 3*Math.PI/4, 5*Math.PI/4, 7*Math.PI/4];
-        const hornOuterRadius = CHAR_RADIUS + 1 + HORN_LENGTH;
-        let isHornTouched = false;
-        for (let a of angles) {
-            const hornX = start.x + Math.cos(a) * hornOuterRadius;
-            const hornY = start.y + Math.sin(a) * hornOuterRadius;
-            if (Math.hypot(p.x - hornX, p.y - hornY) < HORN_TOUCH_BUFFER) { isHornTouched = true; break; }
-        }
-        if (isHornTouched) {
-            isDraggingStart = true; isDragging = true;
-            dragOffset.x = p.x - start.x; dragOffset.y = p.y - start.y;
+        isDragging = true;
+        if (isPullMode) {
+            const dx = start.x - p.x, dy = start.y - p.y;
+            if (Math.hypot(dx, dy) > 4) target = { x: start.x + dx, y: start.y + dy };
         } else {
-            target = p; isDragging = true; draw();
+            target = p;
         }
+        draw();
     }
 };
 
 const move = e => {
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
     if (!isDragging && !isDraggingStart && draggingBlockIndex === -1) return;
     const p = getP(e);
     if (draggingBlockIndex !== -1) {
@@ -379,17 +431,25 @@ const move = e => {
         b.x = pos.x; b.y = pos.y;
     } else if (isDraggingStart) {
         start.x = p.x - dragOffset.x; start.y = p.y - dragOffset.y;
+    } else if (isPullMode) {
+        const dx = start.x - p.x, dy = start.y - p.y;
+        if (Math.hypot(dx, dy) > 4) target = { x: start.x + dx, y: start.y + dy };
     } else {
         target = p;
     }
     draw();
-    if(e.cancelable) e.preventDefault();
+    if (e.cancelable) e.preventDefault();
 };
 
-const up = () => { isDragging = false; isDraggingStart = false; draggingBlockIndex = -1; draw(); };
+const up = () => {
+    isDragging = false; isDraggingStart = false; draggingBlockIndex = -1; activePointerId = null;
+    draw();
+};
+
 canvas.addEventListener("pointerdown", down);
 window.addEventListener("pointermove", move, {passive: false});
 window.addEventListener("pointerup", up);
+window.addEventListener("pointercancel", up);
 window.onload = init;
 </script>
 </body>
