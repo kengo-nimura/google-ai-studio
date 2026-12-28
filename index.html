@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>モンスト反射シミュレータ（チーム改修版）</title>
+    <title>モンスト反射シミュレータ（貫通運用・修正版）</title>
     <style>
         body { margin: 0; background: #000; overflow: hidden; display: flex; flex-direction: column; height: 100vh; font-family: sans-serif; }
         #canvas-container { flex: 1; position: relative; background: #111; display: flex; justify-content: center; align-items: center; overflow: hidden; }
@@ -12,7 +12,6 @@
         .tool-btn { display: flex; flex-direction: column; align-items: center; cursor: pointer; color: #333; font-size: 10px; flex: 1; user-select: none; }
         .tool-icon { width: 34px; height: 34px; border: 1px solid #777; border-radius: 4px; display: flex; justify-content: center; align-items: center; background: #fff; font-size: 18px; margin-bottom: 2px; }
         .active .tool-icon { background: #007AFF; color: #fff; border-color: #0056b3; }
-        .active-enemy .tool-icon { background: #e53935; color: #fff; border-color: #b71c1c; }
 
         #d-pad { position: absolute; bottom: 20px; right: 20px; display: none; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(2, 44px); gap: 5px; z-index: 3000; }
         #d-pad.show { display: grid; }
@@ -40,7 +39,7 @@
         <div class="settings-actions">
             <button onclick="exportLayout()">📋 配置コピー</button>
             <button onclick="importLayout()">📥 読込</button>
-            <button onclick="clearAllObjects()">🗑 全消去</button>
+            <button onclick="clearBlocks()">🗑 全消去</button>
         </div>
     </div>
 
@@ -54,13 +53,12 @@
 
 <div id="toolbar">
     <label class="tool-btn"><input type="file" id="imgInput" accept="image/*" style="display:none"><div class="tool-icon">🖼</div>スクショ</label>
-    <div class="tool-btn" id="blockBtn"><div class="tool-icon">＋</div>ブロック</div>
-    <div class="tool-btn" id="enemyBtn"><div class="tool-icon">👾</div>敵</div>
+    <div class="tool-btn" id="blockBtn"><div class="tool-icon">＋</div>配置</div>
     <div class="tool-btn" id="aimModeBtn"><div class="tool-icon">🎯</div>直接エイム</div>
     <div class="tool-btn" id="undoBtn"><div class="tool-icon">↩️</div>1つ消す</div>
     <div class="ref-control">
         <div class="tool-btn" id="refDown"><div class="tool-icon">－</div>減らす</div>
-        <div class="tool-btn" style="cursor:default;"><div class="tool-icon" id="refNum" style="background:transparent; border:none; font-weight:bold;">1</div>反射</div>
+        <div class="tool-btn" style="cursor:default;"><div class="tool-icon" id="refNum" style="background:transparent; border:none; font-weight:bold;">1</div>反射数</div>
         <div class="tool-btn" id="refUp"><div class="tool-icon">＋</div>増やす</div>
     </div>
     <div class="tool-btn" onclick="document.getElementById('settings').classList.toggle('show')"><div class="tool-icon">⚙</div>調整</div>
@@ -75,16 +73,15 @@ let start = { x: 0, y: 0 };
 let target = { x: 0, y: 0 };
 let maxRef = 1;
 let blocks = []; // { x, y, w, h }
-let enemies = []; // { x, y, r }
 
-let mode = "aim"; // "aim" | "block" | "enemy"
-let reversePull = false; // false: 直接エイム, true: ひっぱり逆方向
-let isDragging = false;
+let isAddingBlock = false;
+let reversePull = false;
+let isAimDragging = false;
 let isDraggingStart = false;
-let draggingObj = null; // { type: 'block'|'enemy', index: number }
+let draggingBlockIndex = -1;
 let dragOffset = { x: 0, y: 0 };
 let lastTapTime = 0;
-let selectedObj = null; // { type: 'block'|'enemy', index: number }
+let selectedIndex = -1;
 
 let m = { side: 15, top: 120, bottom: 230 };
 let blockSize = 38;
@@ -92,6 +89,7 @@ let charRadius = 20;
 const SNAP_DIST = 10;
 const HORN_LENGTH = 25;
 const HORN_TOUCH_BUFFER = 25;
+const AIM_HANDLE_RADIUS = 110; // このリング付近をドラッグした時だけガイドを回す
 
 function updateSliders(width, height) {
     const sM = document.getElementById('sM');
@@ -113,31 +111,26 @@ function init() {
 
 function toggleDPad() {
     const dpad = document.getElementById('d-pad');
-    dpad.classList.toggle('show', !!selectedObj);
+    dpad.classList.toggle('show', selectedIndex !== -1);
 }
 
 function nudge(dx, dy) {
-    if (!selectedObj) return;
-    if (selectedObj.type === 'block') {
-        const b = blocks[selectedObj.index];
-        if (b) { b.x += dx; b.y += dy; }
-    } else if (selectedObj.type === 'enemy') {
-        const e = enemies[selectedObj.index];
-        if (e) { e.x += dx; e.y += dy; }
+    if (selectedIndex !== -1 && blocks[selectedIndex]) {
+        blocks[selectedIndex].x += dx;
+        blocks[selectedIndex].y += dy;
+        draw();
     }
-    draw();
 }
 
-function clearAllObjects() {
+function clearBlocks() {
     blocks = [];
-    enemies = [];
-    selectedObj = null;
+    selectedIndex = -1;
     toggleDPad();
     draw();
 }
 
 function exportLayout() {
-    const data = JSON.stringify({ m, blockSize, charRadius, blocks, enemies, start });
+    const data = JSON.stringify({ m, blockSize, charRadius, blocks, start, target });
     navigator.clipboard?.writeText(data).then(() => alert("配置データをコピーしました")).catch(() => prompt("以下をコピーしてください", data));
 }
 
@@ -150,10 +143,10 @@ function importLayout() {
         if (data.blockSize) { blockSize = data.blockSize; document.getElementById('blockSizeSlider').value = blockSize; document.getElementById('blockSizeVal').innerText = blockSize; }
         if (data.charRadius) { charRadius = data.charRadius; document.getElementById('charRadiusSlider').value = charRadius; document.getElementById('charRadiusVal').innerText = charRadius; }
         if (Array.isArray(data.blocks)) blocks = data.blocks;
-        if (Array.isArray(data.enemies)) enemies = data.enemies;
         if (data.start) start = data.start;
+        if (data.target) target = data.target;
         updateSliders(canvas.width, canvas.height);
-        selectedObj = null;
+        selectedIndex = -1;
         toggleDPad();
         draw();
     } catch {
@@ -175,14 +168,10 @@ function applySnap(x, y, index) {
     return { x: nx, y: ny };
 }
 
-function setMode(nextMode) {
-    mode = (mode === nextMode) ? "aim" : nextMode;
-    document.getElementById("blockBtn").classList.toggle("active", mode === "block");
-    document.getElementById("enemyBtn").classList.toggle("active-enemy", mode === "enemy");
-}
-
-document.getElementById("blockBtn").onclick = () => setMode("block");
-document.getElementById("enemyBtn").onclick = () => setMode("enemy");
+document.getElementById("blockBtn").onclick = function() {
+    isAddingBlock = !isAddingBlock;
+    this.classList.toggle("active", isAddingBlock);
+};
 
 document.getElementById("aimModeBtn").onclick = function() {
     reversePull = !reversePull;
@@ -204,13 +193,14 @@ document.getElementById("imgInput").addEventListener('change', function(e) {
             const scale = container.clientHeight / img.height;
             canvas.height = container.clientHeight;
             canvas.width = img.width * scale;
-            m.side = canvas.width * 0.027;
-            m.top = canvas.height * 0.185;
-            m.bottom = canvas.height * 0.325;
+            const sideMarginRatio = 0.027, topMarginRatio = 0.185, bottomMarginRatio = 0.325;
+            m.side = canvas.width * sideMarginRatio;
+            m.top = canvas.height * topMarginRatio;
+            m.bottom = canvas.height * bottomMarginRatio;
             start = { x: canvas.width * 0.5, y: canvas.height * 0.7 };
             target = { x: start.x, y: start.y - 100 };
             updateSliders(canvas.width, canvas.height);
-            draw();
+            setTimeout(draw, 50);
         };
         newImg.src = event.target.result;
     };
@@ -221,17 +211,12 @@ document.getElementById("refUp").onclick = () => { maxRef = maxRef >= 30 ? 1 : m
 document.getElementById("refDown").onclick = () => { maxRef = maxRef <= 1 ? 30 : maxRef - 1; document.getElementById("refNum").innerText = maxRef; draw(); };
 
 document.getElementById("undoBtn").onclick = function() {
-    if (selectedObj) {
-        if (selectedObj.type === 'block') blocks.splice(selectedObj.index, 1);
-        if (selectedObj.type === 'enemy') enemies.splice(selectedObj.index, 1);
-        selectedObj = null;
-    } else if (enemies.length > 0) {
-        enemies.pop();
-    } else if (blocks.length > 0) {
+    if (blocks.length > 0) {
         blocks.pop();
+        selectedIndex = -1;
+        toggleDPad();
+        draw();
     }
-    toggleDPad();
-    draw();
 };
 
 ['sM', 'tM', 'bM'].forEach(id => document.getElementById(id).oninput = e => {
@@ -252,56 +237,13 @@ document.getElementById('charRadiusSlider').oninput = e => {
     draw();
 };
 
-function intersectRayAABB(ox, oy, dx, dy, minX, minY, maxX, maxY) {
-    let tmin = -Infinity, tmax = Infinity;
-    if (Math.abs(dx) < 1e-8) {
-        if (ox < minX || ox > maxX) return null;
-    } else {
-        const invD = 1 / dx;
-        let t1 = (minX - ox) * invD, t2 = (maxX - ox) * invD;
-        if (t1 > t2) [t1, t2] = [t2, t1];
-        tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-    }
-    if (Math.abs(dy) < 1e-8) {
-        if (oy < minY || oy > maxY) return null;
-    } else {
-        const invD = 1 / dy;
-        let t1 = (minY - oy) * invD, t2 = (maxY - oy) * invD;
-        if (t1 > t2) [t1, t2] = [t2, t1];
-        tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-    }
-    if (tmax < Math.max(tmin, 0)) return null;
-    const t = tmin > 0.1 ? tmin : (tmax > 0.1 ? tmax : null);
-    if (t === null) return null;
-    const hx = ox + dx * t, hy = oy + dy * t;
-    let nx = 0, ny = 0;
-    const eps = 0.5;
-    if (Math.abs(hx - minX) < eps) nx = -1;
-    else if (Math.abs(hx - maxX) < eps) nx = 1;
-    if (Math.abs(hy - minY) < eps) ny = -1;
-    else if (Math.abs(hy - maxY) < eps) ny = 1;
-    if (nx === 0 && ny === 0) {
-        const dMinX = Math.abs(hx - minX), dMaxX = Math.abs(maxX - hx);
-        const dMinY = Math.abs(hy - minY), dMaxY = Math.abs(maxY - hy);
-        const minD = Math.min(dMinX, dMaxX, dMinY, dMaxY);
-        if (minD === dMinX) nx = -1; else if (minD === dMaxX) nx = 1; else if (minD === dMinY) ny = -1; else ny = 1;
-    }
-    return { t, nx, ny };
-}
-
-function intersectRayCircle(ox, oy, dx, dy, cx, cy, r) {
-    const fx = ox - cx, fy = oy - cy;
-    const b = 2 * (fx * dx + fy * dy);
-    const c = fx * fx + fy * fy - r * r;
-    const disc = b * b - 4 * c;
-    if (disc < 0) return null;
-    const sqrtD = Math.sqrt(disc);
-    let t = (-b - sqrtD) / 2;
-    if (t <= 0.1) t = (-b + sqrtD) / 2;
-    if (t <= 0.1) return null;
-    const hx = ox + dx * t, hy = oy + dy * t;
-    const len = Math.hypot(hx - cx, hy - cy) || 1;
-    return { t, nx: (hx - cx) / len, ny: (hy - cy) / len };
+function getWallDist(cx, cy, vx, vy, L, R, T, B) {
+    let t = Infinity;
+    if (vx > 0) t = Math.min(t, (R - cx) / vx);
+    if (vx < 0) t = Math.min(t, (L - cx) / vx);
+    if (vy > 0) t = Math.min(t, (B - cy) / vy);
+    if (vy < 0) t = Math.min(t, (T - cy) / vy);
+    return t;
 }
 
 function drawHex(x, y, size) {
@@ -316,6 +258,16 @@ function drawHex(x, y, size) {
 }
 
 function drawCharacter(x, y) {
+    // ガイド操作用リング（ドラッグ対象を視覚化）
+    ctx.save();
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(x, y, AIM_HANDLE_RADIUS, 0, Math.PI * 2);
+    ctx.strokeStyle = isAimDragging ? "rgba(0, 255, 255, 0.8)" : "rgba(255, 255, 255, 0.25)";
+    ctx.lineWidth = isAimDragging ? 2 : 1;
+    ctx.stroke();
+    ctx.restore();
+
     ctx.setLineDash([]);
     ctx.beginPath();
     ctx.arc(x, y, charRadius, 0, Math.PI * 2);
@@ -355,36 +307,16 @@ function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (img) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-    const L = m.side + charRadius;
-    const R = canvas.width - m.side - charRadius;
-    const T = m.top + charRadius;
-    const B = canvas.height - m.bottom - charRadius;
+    // 元の比率基準の壁座標
+    const L = m.side;
+    const R = canvas.width - m.side;
+    const T = m.top;
+    const B = canvas.height - m.bottom;
 
-    // 実際の反射壁の目安（薄線）
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,255,255,0.22)";
-    ctx.setLineDash([4, 4]);
-    ctx.strokeRect(L, T, Math.max(0, R - L), Math.max(0, B - T));
-    ctx.restore();
-
-    // ブロック描画
     blocks.forEach((b, i) => {
-        const isSel = selectedObj && selectedObj.type === 'block' && selectedObj.index === i;
-        ctx.lineWidth = isSel ? 4 : 2;
-        ctx.strokeStyle = isSel ? "#ffff00" : "#00ff00";
+        ctx.lineWidth = (i === selectedIndex) ? 4 : 2;
+        ctx.strokeStyle = (i === selectedIndex) ? "#ffff00" : "#00ff00";
         ctx.strokeRect(b.x, b.y, b.w, b.h);
-    });
-
-    // 敵描画
-    enemies.forEach((e, i) => {
-        const isSel = selectedObj && selectedObj.type === 'enemy' && selectedObj.index === i;
-        ctx.beginPath();
-        ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(229, 57, 53, 0.25)";
-        ctx.fill();
-        ctx.lineWidth = isSel ? 4 : 2.5;
-        ctx.strokeStyle = isSel ? "#ffff00" : "#ff5252";
-        ctx.stroke();
     });
 
     let vx = target.x - start.x;
@@ -395,50 +327,39 @@ function draw() {
     if (mag > 1) {
         vx /= mag; vy /= mag;
 
-        // ガイドライン（視認性確保のため黒フチ＋赤線）
+        const tBackWall = getWallDist(start.x, start.y, -vx, -vy, L, R, T, B);
         strokeWithOutline(() => {
             ctx.beginPath();
             ctx.moveTo(start.x, start.y);
-            ctx.lineTo(start.x - vx * 2000, start.y - vy * 2000);
+            ctx.lineTo(start.x - vx * tBackWall, start.y - vy * tBackWall);
         }, "#ff3b30", 2.5);
 
-        // 反射軌道計算（キャラ半径を考慮）
+        const tForwardWall = getWallDist(start.x, start.y, vx, vy, L, R, T, B);
+        strokeWithOutline(() => {
+            ctx.beginPath();
+            ctx.moveTo(start.x, start.y);
+            ctx.lineTo(start.x + vx * tForwardWall, start.y + vy * tForwardWall);
+        }, "#ff3b30", 2.5);
+
         let cx = start.x, cy = start.y, curVx = vx, curVy = vy;
-        const pathPoints = [{ x: cx, y: cy }];
-        const hitPoints = [];
-
+        const pathPoints = [start];
         for (let i = 0; i < maxRef; i++) {
-            let best = null;
-
-            // 外壁
-            if (curVx > 0) { const d = (R - cx) / curVx; if (d > 0.1 && (!best || d < best.t)) best = { t: d, nx: -1, ny: 0 }; }
-            if (curVx < 0) { const d = (L - cx) / curVx; if (d > 0.1 && (!best || d < best.t)) best = { t: d, nx: 1, ny: 0 }; }
-            if (curVy > 0) { const d = (B - cy) / curVy; if (d > 0.1 && (!best || d < best.t)) best = { t: d, nx: 0, ny: -1 }; }
-            if (curVy < 0) { const d = (T - cy) / curVy; if (d > 0.1 && (!best || d < best.t)) best = { t: d, nx: 0, ny: 1 }; }
-
-            // ブロック（Minkowski膨張）
-            for (const b of blocks) {
-                const hit = intersectRayAABB(cx, cy, curVx, curVy, b.x - charRadius, b.y - charRadius, b.x + b.w + charRadius, b.y + b.h + charRadius);
-                if (hit && (!best || hit.t < best.t)) best = hit;
-            }
-
-            // 敵（円同士の衝突）
-            for (const e of enemies) {
-                const hit = intersectRayCircle(cx, cy, curVx, curVy, e.x, e.y, e.r + charRadius);
-                if (hit && (!best || hit.t < best.t)) best = hit;
-            }
-
-            if (!best) break;
-            cx += curVx * best.t;
-            cy += curVy * best.t;
+            let t = Infinity, side = "";
+            const minDistance = 0.1;
+            if (curVx > 0) { let d = (R - cx) / curVx; if (d > minDistance && d < t) { t = d; side = "x"; } }
+            if (curVx < 0) { let d = (L - cx) / curVx; if (d > minDistance && d < t) { t = d; side = "x"; } }
+            if (curVy > 0) { let d = (B - cy) / curVy; if (d > minDistance && d < t) { t = d; side = "y"; } }
+            if (curVy < 0) { let d = (T - cy) / curVy; if (d > minDistance && d < t) { t = d; side = "y"; } }
+            blocks.forEach(b => {
+                if (curVx > 0) { let d = (b.x - cx) / curVx; let y = cy + curVy * d; if (d > minDistance && d < t && y >= b.y && y <= b.y + b.h) { t = d; side = "x"; } }
+                if (curVx < 0) { let d = (b.x + b.w - cx) / curVx; let y = cy + curVy * d; if (d > minDistance && d < t && y >= b.y && y <= b.y + b.h) { t = d; side = "x"; } }
+                if (curVy > 0) { let d = (b.y - cy) / curVy; let x = cx + curVx * d; if (d > minDistance && d < t && x >= b.x && x <= b.x + b.w) { t = d; side = "y"; } }
+                if (curVy < 0) { let d = (b.y + b.h - cy) / curVy; let x = cx + curVx * d; if (d > minDistance && d < t && x >= b.x && x <= b.x + b.w) { t = d; side = "y"; } }
+            });
+            if (t === Infinity) break;
+            cx += curVx * t; cy += curVy * t;
             pathPoints.push({ x: cx, y: cy });
-            hitPoints.push({ x: cx, y: cy });
-
-            const dot = curVx * best.nx + curVy * best.ny;
-            curVx = curVx - 2 * dot * best.nx;
-            curVy = curVy - 2 * dot * best.ny;
-            cx += curVx * 0.6;
-            cy += curVy * 0.6;
+            if (side === "x") curVx *= -1; else curVy *= -1;
         }
 
         if (pathPoints.length > 1) {
@@ -447,7 +368,7 @@ function draw() {
                 ctx.moveTo(pathPoints[0].x, pathPoints[0].y);
                 for (let i = 1; i < pathPoints.length; i++) ctx.lineTo(pathPoints[i].x, pathPoints[i].y);
             }, "#ffffff", 2);
-            hitPoints.forEach(pt => drawHex(pt.x, pt.y, 10));
+            for (let i = 1; i < pathPoints.length; i++) drawHex(pathPoints[i].x, pathPoints[i].y, 10);
         }
     }
 
@@ -467,84 +388,84 @@ canvas.addEventListener("pointerdown", e => {
     const isDoubleTap = (now - lastTapTime) < 300;
     lastTapTime = now;
 
-    // 敵ヒット判定
-    for (let i = enemies.length - 1; i >= 0; i--) {
-        const en = enemies[i];
-        if (Math.hypot(p.x - en.x, p.y - en.y) <= en.r + 10) {
-            if (isDoubleTap) { enemies.splice(i, 1); selectedObj = null; toggleDPad(); draw(); return; }
-            selectedObj = { type: 'enemy', index: i };
-            draggingObj = { type: 'enemy', index: i };
-            dragOffset = { x: p.x - en.x, y: p.y - en.y };
-            toggleDPad(); draw(); return;
-        }
-    }
-
-    // ブロックヒット判定
+    // ブロック選択・ドラッグ・削除
     for (let i = blocks.length - 1; i >= 0; i--) {
         const b = blocks[i];
         if (p.x >= b.x - 10 && p.x <= b.x + b.w + 10 && p.y >= b.y - 10 && p.y <= b.y + b.h + 10) {
-            if (isDoubleTap) { blocks.splice(i, 1); selectedObj = null; toggleDPad(); draw(); return; }
-            selectedObj = { type: 'block', index: i };
-            draggingObj = { type: 'block', index: i };
+            if (isDoubleTap) { blocks.splice(i, 1); selectedIndex = -1; toggleDPad(); draw(); return; }
+            selectedIndex = i;
+            toggleDPad();
+            draggingBlockIndex = i;
             dragOffset = { x: p.x - b.x, y: p.y - b.y };
-            toggleDPad(); draw(); return;
+            draw();
+            return;
         }
     }
 
-    if (mode === "block") {
+    if (isAddingBlock) {
         const pos = applySnap(p.x - blockSize / 2, p.y - blockSize / 2, -1);
         blocks.push({ x: pos.x, y: pos.y, w: blockSize, h: blockSize });
-        selectedObj = { type: 'block', index: blocks.length - 1 };
-        toggleDPad(); draw(); return;
+        selectedIndex = blocks.length - 1;
+        toggleDPad();
+        draw();
+        return;
     }
 
-    if (mode === "enemy") {
-        enemies.push({ x: p.x, y: p.y, r: Math.max(18, charRadius * 1.25) });
-        selectedObj = { type: 'enemy', index: enemies.length - 1 };
-        toggleDPad(); draw(); return;
-    }
-
-    // エイム / キャラ移動
-    selectedObj = null;
+    selectedIndex = -1;
     toggleDPad();
+
+    // キャラ移動判定（ツノ or 中心）
     const angles = [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4];
     const hornOuterRadius = charRadius + 1 + HORN_LENGTH;
     const isHornTouched = angles.some(a => Math.hypot(p.x - (start.x + Math.cos(a) * hornOuterRadius), p.y - (start.y + Math.sin(a) * hornOuterRadius)) < HORN_TOUCH_BUFFER);
-    const isCenterTouched = Math.hypot(p.x - start.x, p.y - start.y) <= charRadius * 0.7;
+    const isCenterTouched = Math.hypot(p.x - start.x, p.y - start.y) <= charRadius * 0.85;
 
     if (isHornTouched || isCenterTouched) {
         isDraggingStart = true;
         dragOffset = { x: p.x - start.x, y: p.y - start.y };
-    } else {
+        draw();
+        return;
+    }
+
+    // ガイドのドラッグ判定（リング付近を掴んだ時だけガイドを回す）
+    const distFromStart = Math.hypot(p.x - start.x, p.y - start.y);
+    if (distFromStart <= AIM_HANDLE_RADIUS) {
+        isAimDragging = true;
         target = p;
-        isDragging = true;
+        draw();
+    } else {
+        // 画面の空きタップではガイドを動かさない
         draw();
     }
 });
 
 canvas.addEventListener("pointermove", e => {
-    if (!isDragging && !isDraggingStart && !draggingObj) return;
+    if (!isAimDragging && !isDraggingStart && draggingBlockIndex === -1) return;
     e.preventDefault();
     const p = getP(e);
-    if (draggingObj) {
-        if (draggingObj.type === 'block') {
-            const pos = applySnap(p.x - dragOffset.x, p.y - dragOffset.y, draggingObj.index);
-            blocks[draggingObj.index].x = pos.x;
-            blocks[draggingObj.index].y = pos.y;
-        } else {
-            enemies[draggingObj.index].x = p.x - dragOffset.x;
-            enemies[draggingObj.index].y = p.y - dragOffset.y;
-        }
+    if (draggingBlockIndex !== -1) {
+        const pos = applySnap(p.x - dragOffset.x, p.y - dragOffset.y, draggingBlockIndex);
+        blocks[draggingBlockIndex].x = pos.x;
+        blocks[draggingBlockIndex].y = pos.y;
     } else if (isDraggingStart) {
-        start.x = p.x - dragOffset.x;
-        start.y = p.y - dragOffset.y;
-    } else {
+        const dx = p.x - dragOffset.x - start.x;
+        const dy = p.y - dragOffset.y - start.y;
+        start.x += dx;
+        start.y += dy;
+        target.x += dx;
+        target.y += dy;
+    } else if (isAimDragging) {
         target = p;
     }
     draw();
 });
 
-const endPointer = () => { isDragging = false; isDraggingStart = false; draggingObj = null; draw(); };
+const endPointer = () => {
+    isAimDragging = false;
+    isDraggingStart = false;
+    draggingBlockIndex = -1;
+    draw();
+};
 canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", endPointer);
 window.onload = init;
